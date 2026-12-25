@@ -559,3 +559,18 @@ def test_attachment_wait_losing_credential_keeps_sent_status(tmp_path):
     assert result["state"] != "ok" and result["error"]
     assert result["sent"] and result["attempted"] and result["warning"] == "return failed"
     assert not script.calls
+
+
+def test_slow_gateway_history_does_not_trigger_a_late_send(tmp_path, monkeypatch):
+    clock = [0.0]
+
+    class SlowHistory(Script):
+        def call(self, *args, **kwargs):
+            clock[0] += 2
+            return super().call(*args, **kwargs)
+
+    monkeypatch.setattr("muse_web_cli.backends.gateway.time.monotonic", lambda: clock[0])
+    script = SlowHistory(_table())
+    result = _backend(tmp_path, script).send("hi", wait=True, timeout=1)
+    assert [call[2] for call in script.calls] == ["/chat/history"]
+    assert result["state"] == "timeout" and not result["attempted"]

@@ -94,3 +94,23 @@ def test_upload_never_navigates_away_from_an_unsent_draft(monkeypatch, target):
     assert not out["attempted"]
     page.goto.assert_not_called()
     assert "composer" in out["error"]
+
+
+def test_slow_snapshot_stops_before_upload(tmp_path, monkeypatch):
+    settings = resolve_settings(home=tmp_path, environ={}, backend="api")
+    settings.paths.credential.parent.mkdir()
+    settings.paths.credential.touch()
+    clock = [0.0]
+
+    class Api:
+        def messages(self, limit, *, session):
+            clock[0] += 2
+            return {"state": "ok", "messages": []}
+
+    monkeypatch.setattr(cli, "ApiBackend", lambda path: Api())
+    monkeypatch.setattr(cli.time, "monotonic", lambda: clock[0])
+    driver = AttachDriver()
+    args = Namespace(text="hi", wait=True, timeout=1, session=None)
+    out = cli._send_files(settings, BrowserBackend(driver, headless=True), args, [("file", "text/plain", b"x")])
+    assert driver.calls == []
+    assert out["state"] == "timeout" and not out["attempted"]

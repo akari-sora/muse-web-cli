@@ -491,6 +491,9 @@ class MuseGateway:
                     hint=snap.get("hint") if isinstance(snap.get("hint"), str) else None,
                 )
             prior = snap["messages"]
+            if time.monotonic() - started >= timeout:
+                return send_payload(backend="api", state="timeout", text=text,
+                                    error="讀取聊天記錄逾時", hint="沒有送出訊息。")
 
         def once():
             body = {
@@ -517,7 +520,6 @@ class MuseGateway:
         chosen = session
         gap = 0.2
         while time.monotonic() - started < timeout:
-            remaining = timeout - (time.monotonic() - started)
             polled = self.messages(_POLL_WINDOW, session=chosen or "main")
             state = str(polled.get("state") or "ui_changed")
             if state == "timeout" and time.monotonic() - started < timeout:
@@ -538,7 +540,7 @@ class MuseGateway:
                 first["presentation"] = presentation
                 first["elapsed_ms"] = int((time.monotonic() - started) * 1000)
                 return first
-            self.sleep(min(gap, max(0.0, remaining)))
+            self.sleep(min(gap, max(0.0, timeout - (time.monotonic() - started))))
             gap = min(gap * 2, 2.0)
         first["state"] = "timeout"
         first["error"] = "等待逾時"

@@ -506,10 +506,14 @@ def _send_files(settings: Settings, browser, args: argparse.Namespace, files: li
         api = ApiBackend(settings.paths.credential)
         started = time.monotonic()
         snap = api.messages(_API_SNAPSHOT, session=session)
+        remaining = args.timeout - (time.monotonic() - started)
+        if remaining <= 0:
+            return send_payload(backend="browser", state="timeout", text=args.text,
+                                error="timed out before uploading", hint="nothing was sent")
         prior = snap.get("messages") if snap.get("state") == "ok" and isinstance(snap.get("messages"), list) else None
         if prior is None:
-            return browser.send(args.text, wait=True, timeout=args.timeout, attach=attach, session=session)
-        first = browser.send(args.text, wait=False, timeout=args.timeout, attach=attach, session=session)
+            return browser.send(args.text, wait=True, timeout=remaining, attach=attach, session=session)
+        first = browser.send(args.text, wait=False, timeout=remaining, attach=attach, session=session)
     if first.get("state") != "ok" or not first.get("sent"):
         return first
     return api.wait_reply(args.text, first=first, prior=prior, session=session, timeout=args.timeout, started=started)
