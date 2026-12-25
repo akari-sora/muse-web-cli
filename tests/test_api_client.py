@@ -280,3 +280,18 @@ def test_wait_skips_a_streaming_rest_reply(tmp_path):
     result = _backend(tmp_path, _WAIT_ENDPOINTS, transport, sleep=lambda _: None).send("hi", wait=True, timeout=2)
     assert result["reply"] == "answer"
     assert calls == ["GET", "POST", "GET", "GET"]
+
+
+def test_rest_never_sends_or_reads_a_different_chat_when_given_a_session(tmp_path):
+    calls = []
+
+    def transport(method, url, headers, body, timeout):
+        calls.append(method)
+        return 200, b'{"messages": [], "reply": "different chat"}'
+
+    backend = _backend(tmp_path, _WAIT_ENDPOINTS, transport)
+    read = backend.messages(1, session="side-1")
+    sent = backend.send("hi", wait=True, timeout=2, session="side-1")
+    assert calls == []
+    assert read["state"] == sent["state"] == "ui_changed"
+    assert not sent["attempted"] and "--session" in sent["error"]

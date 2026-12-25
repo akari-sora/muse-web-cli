@@ -413,12 +413,19 @@ class ApiBackend:
             return gateway.status()
         return self._run("status")
 
+    def _rest_session_error(self, kind: str, text: str = "") -> dict:
+        # Custom REST routes have no defined chat selector. Never silently use the default.
+        return self._fail(kind, "ui_changed", "--session requires the Muse gateway.",
+                          "Use a gateway credential to select a chat.", text)
+
     def messages(self, limit: int, *, session: str | None = None) -> dict:
         gateway = self._muse("messages")
         if gateway is not None:
             if isinstance(gateway, dict):
                 return gateway
             return gateway.messages(limit, session=session)
+        if session is not None and "messages" in (self._config or {}).get("endpoints", {}):
+            return self._rest_session_error("messages")
         return self._run("messages", query={"limit": limit})
 
     def wait_reply(self, text: str, *, first: dict, prior: list, session: str | None, timeout: float, started: float) -> dict:
@@ -439,6 +446,8 @@ class ApiBackend:
         endpoints = (self._config or {}).get("endpoints", {})
         if "send" not in endpoints:
             return self._missing("send", text)
+        if session is not None:
+            return self._rest_session_error("send", text)
         started = time.monotonic()
         deadline = started + timeout
         remaining = timeout
