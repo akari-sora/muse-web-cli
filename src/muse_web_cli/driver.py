@@ -61,6 +61,7 @@ class CdpPage:
     def __init__(self, page, playwright):
         self.page = page
         self._playwright = playwright
+        self._upload_buttons: list = []
 
     def disconnect(self) -> None:
         # Stopping the driver detaches. Do not ask the browser to quit.
@@ -195,16 +196,24 @@ class CdpPage:
                 if self.page.locator(ATTACHMENT).count():
                     break
         time.sleep(0.5)
-        if self.page.locator(ATTACHMENT).count() != len(files):
+        buttons = self.page.locator(ATTACHMENT).element_handles()
+        if len(buttons) > len(files):
+            # Another upload arrived before we could identify our buttons.
+            raise PageChanged("composer_not_empty")
+        self._upload_buttons = buttons
+        if len(buttons) != len(files):
             self.clear_attachments()
             raise PageChanged("attachment")
 
     def clear_attachments(self) -> None:
         """Remove files this run attached when the send did not happen."""
-        for _ in range(20):
-            if not self.page.locator(ATTACHMENT).count():
-                return
-            self.page.locator(ATTACHMENT).first.click(timeout=5000)
+        buttons, self._upload_buttons = self._upload_buttons, []
+        for button in reversed(buttons):
+            try:
+                button.click(timeout=5000)
+            except Exception:
+                # A detached button must never be replaced with another chip's.
+                continue
             time.sleep(0.2)
 
     def press_enter(self) -> None:

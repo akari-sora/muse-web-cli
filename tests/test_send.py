@@ -443,6 +443,9 @@ def test_attach_files_hands_the_payloads_to_the_file_input(monkeypatch):
                 def count(self):
                     return len(given[-1]) if selector == ATTACHMENT and given else 0
 
+                def element_handles(self):
+                    return [object() for _ in range(self.count())]
+
                 def set_input_files(self, files):
                     assert selector == FILE_INPUT
                     given.append(files)
@@ -489,17 +492,42 @@ def test_send_preserves_existing_composer_draft(draft, existing, upload):
     driver.clear_attachments.assert_not_called()
 
 
-def test_text_draft_appearing_after_upload_removes_only_cli_upload():
-    from muse_web_cli.errors import PageChanged
+@pytest.mark.parametrize("replaced", [False, True])
+def test_text_draft_appearing_after_upload_removes_only_cli_upload(monkeypatch, replaced):
+    from unittest.mock import Mock
 
-    class DraftAppears(AttachDriver):
-        def insert_text(self, text):
-            raise PageChanged("composer_not_empty")
+    from muse_web_cli.driver import CdpPage
+    from muse_web_cli.selectors import ATTACHMENT, COMPOSER, FILE_INPUT
 
-    driver = DraftAppears()
+    monkeypatch.setattr("muse_web_cli.driver.time.sleep", lambda _: None)
+    page, composer, attachments, upload = Mock(), Mock(), Mock(), Mock()
+    page.locator.side_effect = {COMPOSER: composer, ATTACHMENT: attachments, FILE_INPUT: upload}.__getitem__
+    cli_chip, user_chip = Mock(), Mock()
+    chips = []
+    composer.count.return_value = 1
+    composer.first.input_value.return_value = ""
+    upload.first.set_input_files.side_effect = lambda files: chips.append(cli_chip)
+    attachments.count.side_effect = lambda: len(chips)
+    attachments.element_handles.side_effect = chips.copy
+    attachments.first.click.side_effect = lambda **kw: chips.pop(0)
+    cli_chip.click.side_effect = lambda **kw: chips.remove(cli_chip)
+
+    def user_edit(**kwargs):
+        if replaced:
+            chips.remove(cli_chip)
+            cli_chip.click.side_effect = RuntimeError("detached")
+        chips.insert(0, user_chip)
+        composer.first.input_value.return_value = "user draft"
+
+    composer.first.click.side_effect = user_edit
+    driver = CdpPage(page, None)
+    driver.snapshot = Mock(return_value=ok_snapshot())
     result = perform_send(driver, "cli text", wait=False, timeout=1, attach=["cli.pdf"])
     assert result["attempted"] is False and result["sent"] is False
-    assert "clear" in driver.calls and "enter" not in driver.calls
+    assert chips == [user_chip]
+    user_chip.click.assert_not_called()
+    page.keyboard.insert_text.assert_not_called()
+    page.keyboard.press.assert_not_called()
 
 
 def test_return_to_main_warning_reaches_the_terminal_once(monkeypatch, tmp_path, capsys):
