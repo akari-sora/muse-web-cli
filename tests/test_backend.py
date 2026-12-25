@@ -1,6 +1,8 @@
 import json
 import os
 
+import pytest
+
 from muse_web_cli import __version__
 from muse_web_cli.backends.api import ApiBackend
 from muse_web_cli.cli import main
@@ -186,3 +188,33 @@ def test_credential_lstat_error_is_exit_2(tmp_path, monkeypatch):
     assert payload["state"] == "credential_permissions"
     assert exit_for(payload["state"]) == 2
     assert "再試" in payload["hint"]
+
+
+def test_send_preserves_literal_global_flags_after_separator(tmp_path, monkeypatch, capsys):
+    from muse_web_cli import cli
+
+    def fake_run(settings, command, args):
+        assert settings.backend == "api"
+        return {"state": "ok", "text": args.text}
+
+    monkeypatch.setattr(cli, "_run_capability", fake_run)
+    for text in ("--json", "--backend=browser", "--port", "--keep-window"):
+        assert main(["send", "--backend", "api", "--json", "--", text], home=tmp_path) == 0
+        assert json.loads(capsys.readouterr().out)["text"] == text
+
+
+@pytest.mark.parametrize("command, flag, value", [
+    (["send", "hi"], "--timeout", "nan"),
+    (["send", "hi"], "--timeout", "inf"),
+    (["send", "hi"], "--timeout", "1e400"),
+    (["send", "hi"], "--session", ""),
+    (["messages"], "--session", "   "),
+])
+def test_invalid_send_options_stop_before_backend(tmp_path, monkeypatch, capsys, command, flag, value):
+    from muse_web_cli import cli
+
+    called = []
+    monkeypatch.setattr(cli, "_run_capability", lambda *args: called.append(args) or {"state": "ok"})
+    assert main([*command, flag, value], home=tmp_path) == 2
+    assert flag in capsys.readouterr().err
+    assert not called

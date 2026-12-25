@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import mimetypes
 import os
 import re
@@ -192,6 +193,9 @@ def _split_globals(argv: list[str]) -> tuple[list[str], bool, object, object, bo
     index = 0
     while index < len(argv):
         item = argv[index]
+        if item == "--":
+            cleaned.extend(argv[index:])
+            break
         if item == "--json":
             as_json = True
             index += 1
@@ -705,8 +709,11 @@ def main(argv: list[str] | None = None, *, home: Path | None = None) -> int:
             return 2
         if args.command == "messages":
             args.limit = min(args.limit, LIMIT_MAX)
-        if args.command == "send" and args.timeout <= 0:
-            print("timeout must be > 0", file=sys.stderr)
+        if args.command == "send" and (not math.isfinite(args.timeout) or args.timeout <= 0):
+            print("--timeout must be finite and > 0", file=sys.stderr)
+            return 2
+        if getattr(args, "session", None) is not None and not args.session.strip():
+            print("--session needs a chat id", file=sys.stderr)
             return 2
         if args.command == "send" and (args.attach or args.attach_sha256):
             bad = _bad_attachment(args.attach or []) or _bad_sha256(args.attach or [], args.attach_sha256 or [])
