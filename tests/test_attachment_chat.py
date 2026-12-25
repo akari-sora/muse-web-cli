@@ -74,3 +74,23 @@ def test_browser_with_no_session_waits_in_the_open_chat(tmp_path, monkeypatch):
     out = cli._send_files(settings, BrowserBackend(driver, headless=True), args, [("file", "text/plain", b"x")])
     assert out["reply"] == "ok" and driver.enters == 1
     assert driver.calls[0] == "snapshot"
+
+
+@pytest.mark.parametrize("target", [SIDE, "main"])
+def test_upload_never_navigates_away_from_an_unsent_draft(monkeypatch, target):
+    from unittest.mock import Mock
+
+    from muse_web_cli.driver import CdpPage
+    from muse_web_cli.selectors import COMPOSER
+
+    monkeypatch.setattr("muse_web_cli.driver.time.sleep", lambda _: None)
+    page = Mock()
+    page.url = "https://muse.ai/thread/11111111"
+    page.locator.return_value.count.return_value = 1
+    page.locator(COMPOSER).first.input_value.return_value = "work in progress"
+    out = BrowserBackend(CdpPage(page, None), headless=True).send(
+        "hi", wait=False, timeout=1, attach=["file"], session=target,
+    )
+    assert not out["attempted"]
+    page.goto.assert_not_called()
+    assert "composer" in out["error"]

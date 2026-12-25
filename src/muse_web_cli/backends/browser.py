@@ -60,6 +60,12 @@ class BrowserBackend:
         try:
             if not session:
                 return perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach)
+            # Check before leaving the current chat, as well as before typing in the destination.
+            try:
+                self.driver.check_empty_composer()
+            except PageChanged:
+                return send_payload(backend="browser", state="ui_changed", text=text,
+                                    error="composer is not empty; nothing was sent")
             if session == "main":
                 try:
                     self.driver.open_thread(None)
@@ -87,6 +93,7 @@ class BrowserBackend:
     def _back_to_main(self) -> str:
         """Best effort. A send that already happened is never reported as not sent because of this."""
         try:
+            self.driver.check_empty_composer()
             self.driver.open_thread(None)
         except Exception as exc:
             return f"the Muse window did not go back to the main chat: {safe_text(str(exc))}"
