@@ -114,3 +114,19 @@ def test_slow_snapshot_stops_before_upload(tmp_path, monkeypatch):
     out = cli._send_files(settings, BrowserBackend(driver, headless=True), args, [("file", "text/plain", b"x")])
     assert driver.calls == []
     assert out["state"] == "timeout" and not out["attempted"]
+
+
+def test_no_composer_does_not_wait_for_input_or_leave_the_page():
+    from unittest.mock import Mock
+
+    from muse_web_cli.driver import CdpPage
+
+    page = Mock()
+    page.locator.return_value.count.return_value = 0
+    page.locator.return_value.first.input_value.side_effect = AssertionError("would wait for a missing input")
+    out = BrowserBackend(CdpPage(page, None), headless=True).send(
+        "hi", wait=False, timeout=1, attach=["file"], session=SIDE,
+    )
+    assert out["state"] == "ui_changed" and not out["attempted"]
+    assert "not empty" not in out["error"]
+    page.goto.assert_not_called()

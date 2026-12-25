@@ -135,7 +135,10 @@ class CdpPage:
         return norm(value) == norm(text)
 
     def check_empty_composer(self) -> None:
-        if self.page.locator(COMPOSER).first.input_value() or self.page.locator(ATTACHMENT).count():
+        composer = self.page.locator(COMPOSER)
+        if not composer.count():
+            raise PageChanged("composer")
+        if composer.first.input_value() or self.page.locator(ATTACHMENT).count():
             raise PageChanged("composer_not_empty")
 
     def insert_text(self, text: str) -> None:

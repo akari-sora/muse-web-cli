@@ -63,9 +63,10 @@ class BrowserBackend:
             # Check before leaving the current chat, as well as before typing in the destination.
             try:
                 self.driver.check_empty_composer()
-            except PageChanged:
+            except PageChanged as exc:
+                reason = "composer is not empty" if exc.missing == "composer_not_empty" else "composer is missing"
                 return send_payload(backend="browser", state="ui_changed", text=text,
-                                    error="composer is not empty; nothing was sent")
+                                    error=f"{reason}; nothing was sent")
             if session == "main":
                 try:
                     self.driver.open_thread(None)
