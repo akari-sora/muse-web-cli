@@ -84,23 +84,31 @@ def read_memory_flow(
     current_tab: Callable[[], str | None],
     click: Callable[[str], None],
     read_text: Callable[[], str],
+    editor_open: Callable[[], bool] | None = None,
 ) -> str:
     if not panel_open():
         click(AVATAR_BUTTON)
     original = current_tab()
+    switched = False
     opened = False
 
+    def close_editor():
+        # The file click can open the editor before its readiness wait fails.
+        if opened or (editor_open and editor_open()):
+            click(EDITOR_CLOSE)
+
     def restore_tab():
-        if opened and not panel_open():
+        if switched and not panel_open():
             click(AVATAR_BUTTON)
-        if original and original != TAB_IDENTITY and (opened or current_tab() == TAB_IDENTITY):
+        if original and original != TAB_IDENTITY and (switched or current_tab() == TAB_IDENTITY):
             click(original)
 
     with _restore_after(restore_tab):
         click(TAB_IDENTITY)
-        click(MEMORY_FILE)
-        opened = True
-        with _restore_after(lambda: click(EDITOR_CLOSE)):
+        switched = True
+        with _restore_after(close_editor):
+            click(MEMORY_FILE)
+            opened = True
             return read_text()
 
 

@@ -287,6 +287,7 @@ class CdpPage:
             current_tab=current,
             click=self.click,
             read_text=read_text,
+            editor_open=lambda: self.page.locator(EDITOR_CLOSE).count() > 0,
         )
 
 
