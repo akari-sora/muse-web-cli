@@ -399,6 +399,8 @@ def _with_page(settings: Settings, *, mode: str, headless: bool, kind: str, text
             return _not_ready(failed, kind, text)
         try:
             payload = fn(page, ready)
+            if isinstance(payload, dict) and payload.get("warning"):
+                print(f"warning: {safe_text(payload['warning'])}", file=sys.stderr)
             if warning and isinstance(payload, dict):
                 payload["warning"] = f"{payload['warning']}; {warning}" if payload.get("warning") else warning
             return payload

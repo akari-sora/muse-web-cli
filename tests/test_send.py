@@ -500,3 +500,22 @@ def test_text_draft_appearing_after_upload_removes_only_cli_upload():
     result = perform_send(driver, "cli text", wait=False, timeout=1, attach=["cli.pdf"])
     assert result["attempted"] is False and result["sent"] is False
     assert "clear" in driver.calls and "enter" not in driver.calls
+
+
+def test_return_to_main_warning_reaches_the_terminal_once(monkeypatch, tmp_path, capsys):
+    import contextlib
+    from unittest.mock import Mock
+
+    from muse_web_cli import cli
+    from muse_web_cli.config import resolve_settings
+
+    settings = resolve_settings(home=tmp_path, environ={}, backend="browser")
+    monkeypatch.setattr(cli, "file_lock", lambda _: contextlib.nullcontext())
+    monkeypatch.setattr(cli, "_ensure", lambda *a, **kw: {"state": "ok", "port": 9333, "headless": True})
+    monkeypatch.setattr(cli, "connect", lambda _: Mock())
+    sent = {"state": "ok", "sent": True, "reply": "ok", "warning": "could not return to the main chat"}
+    result = cli._with_page(settings, mode="use", headless=True, kind="send", text="hi", fn=lambda *a: sent)
+    assert cli.emit(result, as_json=False) == 0
+    output = capsys.readouterr()
+    assert output.out == "ok\n"
+    assert output.err.count("could not return to the main chat") == 1
