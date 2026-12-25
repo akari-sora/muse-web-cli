@@ -511,10 +511,6 @@ class MuseGateway:
             return send_payload(backend="api", state="ok", text=text, attempted=True, sent=True)
 
         first = self._guard("send", once, text=text)
-        if first.get("state") == "timeout":
-            first["attempted"] = True
-            first["sent"] = False
-            first["hint"] = "沒有再送一次"
         if not wait or first.get("state") != "ok":
             return first
         return self.wait_reply(text, first=first, prior=prior, session=chosen, timeout=timeout, started=started)
@@ -722,18 +718,18 @@ class MuseGateway:
             return fn()
         except GatewayError as exc:
             hint = exc.hint
-            if kind == "send" and exc.state == "timeout":
-                hint = "沒有再送一次"
             status = setup_status(exc.state, exc.error, hint, backend="api")
             if kind == "status":
                 return status
             if kind == "send":
-                uncertain = isinstance(exc.__cause__, (NoiseError, OSError))
+                uncertain = isinstance(exc.__cause__, (NoiseError, OSError)) and getattr(self._session, "request_started", True)
+                if exc.state == "timeout" and not uncertain:
+                    hint = "沒有送出訊息。"
                 return send_payload(
                     backend="api",
                     state=exc.state,
                     text=text,
-                    attempted=uncertain or exc.state == "timeout",
+                    attempted=uncertain,
                     sent=False,
                     error=f"{exc.error}，訊息可能已送出。" if uncertain else exc.error,
                     hint="沒有再送一次" if uncertain else hint,

@@ -536,6 +536,37 @@ def test_unreadable_selection_allows_only_explicit_chat(tmp_path):
         assert str(tmp_path) not in json.dumps(result)
 
 
+def test_gateway_open_failure_is_not_a_send_attempt(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from muse_web_cli.backends import noise
+
+    for failure, state in [(ConnectionRefusedError(), "ui_changed"), (TimeoutError(), "timeout"),
+                           (noise.NoiseError("handshake"), "ui_changed")]:
+        opening = Mock(side_effect=failure)
+        monkeypatch.setattr(noise, "open_socket", opening)
+        out = ApiBackend(_file(tmp_path)).send("hi", wait=False, timeout=1)
+        assert opening.call_count == 1
+        assert out["state"] == state and not out["attempted"] and not out["sent"]
+        assert "可能" not in out["error"]
+
+
+def test_gateway_partial_frame_write_is_still_an_attempt(tmp_path):
+    from unittest.mock import Mock
+
+    from muse_web_cli.backends.noise import Session
+
+    session = Session("https://example.test", vm_id="vm-unit", token=TOKEN,
+                      app_id="test", notary_token=None, timeout=1)
+    session._transport = Mock()
+    session._transport.encrypt_request.return_value = [b"frame"]
+    session._sock = Mock()
+    session._sock.send.side_effect = ConnectionResetError()
+    out = _backend(tmp_path, session).send("hi", wait=False, timeout=1)
+    assert out["attempted"] and not out["sent"] and "可能" in out["error"]
+    session._sock.send.assert_called_once_with(b"frame")
+
+
 def test_gateway_disconnect_after_post_is_an_attempt_without_retry(tmp_path):
     from muse_web_cli.backends.noise import NoiseError
 

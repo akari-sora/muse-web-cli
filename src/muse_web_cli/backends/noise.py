@@ -634,11 +634,13 @@ class Session:
         self._sock: Socket | None = None
         self._transport: Transport | None = None
         self._open_stream: int | None = None
+        self.request_started = False
 
     def __repr__(self) -> str:
         return "Session(gateway)"
 
     def call(self, service: str, verb: str, path: str, *, body: bytes, accept_first: bool = False) -> tuple[int, bytes]:
+        self.request_started = False
         self._ensure()
         assert self._transport is not None and self._sock is not None
         self._drain_open()
@@ -652,6 +654,8 @@ class Session:
         frames = self._transport.encrypt_request(service, verb, path, headers, body)
         stream_id = self._transport._stream
         for frame in frames:
+            # Even a failed write may have delivered part of the request.
+            self.request_started = True
             self._sock.send(frame)
         collected = bytearray()
         status = 200
