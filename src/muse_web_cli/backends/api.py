@@ -346,8 +346,12 @@ class ApiBackend:
             error = payload["error"] if isinstance(payload["error"], str) else None
             hint = payload["hint"] if isinstance(payload["hint"], str) else None
             return self._fail(kind, state, safe_text(error) if error else "server reported an error", safe_text(hint) if hint else None, text)
-        if require_messages and not isinstance(payload.get("messages"), list):
-            return self._fail(kind, "ui_changed", "response did not contain messages", None, text)
+        if require_messages:
+            rows = payload.get("messages")
+            if not isinstance(rows, list) or any(
+                not isinstance(row, dict) or not isinstance(row.get("role"), str) for row in rows
+            ):
+                return self._fail(kind, "ui_changed", "response did not contain valid messages", None, text)
         return self._ok(kind, payload, text)
 
     def _ok(self, kind: str, payload: dict, text: str) -> dict:
@@ -456,8 +460,9 @@ class ApiBackend:
         deadline = started + timeout
         remaining = timeout
         prior = None
+        history_query = {"limit": 20}
         if wait and "messages" in endpoints:
-            snapshot = self._run("messages", query={"limit": 20}, timeout=timeout, require_messages=True)
+            snapshot = self._run("messages", query=history_query, timeout=timeout, require_messages=True)
             if snapshot["state"] != "ok":
                 return self._shape("send", snapshot, text)
             prior = snapshot["messages"]
@@ -472,7 +477,7 @@ class ApiBackend:
 
         gap = 0.2
         while (remaining := deadline - time.monotonic()) > 0:
-            polled = self._run("messages", query={"limit": 50}, timeout=remaining, require_messages=True)
+            polled = self._run("messages", query=history_query, timeout=remaining, require_messages=True)
             if polled["state"] != "ok":
                 first["state"] = polled["state"]
                 first["error"] = polled.get("error")

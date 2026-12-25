@@ -212,6 +212,10 @@ def _fresh_start(prior: list[Message], rows: list[Message]) -> int | None:
     for size in range(len(prior), 0, -1):
         tail = prior[-size:]
         starts = range(len(rows) - size + 1) if size == len(prior) else range(1)
+        # A full snapshot can omit earlier identical turns. In a wider poll the
+        # last matching window is the only safe boundary for a fresh reply.
+        if size >= _SNAPSHOT_WINDOW:
+            starts = starts[::-1]
         for start in starts:
             window = rows[start : start + size]
             if len(window) == size and all(

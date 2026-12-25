@@ -210,7 +210,41 @@ def test_wait_ignores_reply_from_previous_identical_message(tmp_path):
     assert calls == ["GET", "POST", "GET", "GET"]
 
 
-@pytest.mark.parametrize("response", [(503, b""), (200, b'{"messages": null}')])
+def test_wait_ignores_repeated_turns_in_a_wider_poll(tmp_path):
+    old = [{"role": "user", "text": "ping"}, {"role": "assistant", "text": "pong"}] * 11
+    fresh = [*old, {"role": "user", "text": "ping"}, {"role": "assistant", "text": "new"}]
+    transport = Mock(side_effect=[
+        (200, json.dumps({"messages": old[-20:]}).encode()),
+        (200, b'{}'),
+        (200, json.dumps({"messages": old}).encode()),
+        (200, json.dumps({"messages": fresh}).encode()),
+    ])
+    result = _backend(tmp_path, _WAIT_ENDPOINTS, transport, sleep=lambda _: None).send("ping", wait=True, timeout=2)
+    assert result["reply"] == "new"
+    assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST", "GET", "GET"]
+
+
+def test_rest_poll_respects_the_same_twenty_row_limit_as_the_snapshot(tmp_path):
+    history = [{"role": "user", "text": str(i)} for i in range(20)]
+    calls = []
+
+    def transport(method, url, headers, body, timeout):
+        calls.append(method)
+        if method == "POST":
+            history.extend([{"role": "user", "text": "hi"}, {"role": "assistant", "text": "reply"}])
+            return 200, b'{}'
+        if not url.endswith("?limit=20"):
+            return 400, b""
+        return 200, json.dumps({"messages": history[-20:]}).encode()
+
+    result = _backend(tmp_path, _WAIT_ENDPOINTS, transport).send("hi", wait=True, timeout=2)
+    assert result["reply"] == "reply"
+    assert calls == ["GET", "POST", "GET"]
+
+
+@pytest.mark.parametrize("response", [
+    (503, b""), (200, b'{"messages": null}'), (200, b'{"messages": [{"role": {}, "text": "hi"}]}'),
+])
 def test_wait_snapshot_failure_prevents_send(tmp_path, response):
     transport = Mock(return_value=response)
     result = _backend(tmp_path, _WAIT_ENDPOINTS, transport).send("hi", wait=True, timeout=2)
@@ -222,6 +256,7 @@ def test_wait_snapshot_failure_prevents_send(tmp_path, response):
 @pytest.mark.parametrize("response, state", [
     ((401, b""), "session_expired"),
     ((200, b'{"messages": null}'), "ui_changed"),
+    ((200, b'{"messages": [{"role": {}, "text": "hi"}]}'), "ui_changed"),
 ])
 def test_wait_poll_failure_preserves_send_confirmation(tmp_path, response, state):
     transport = Mock(side_effect=[(200, b'{"messages": []}'), (200, b'{"sent": true}'), response])
