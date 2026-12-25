@@ -263,3 +263,38 @@ def test_windows_stdio_reconfigure(monkeypatch):
     monkeypatch.setattr("muse_web_cli.cli.sys.stderr", Stream())
     configure_stdio()
     assert seen == [{"encoding": "utf-8", "errors": "replace"}, {"encoding": "utf-8", "errors": "replace"}]
+
+
+def test_unreadable_config_returns_safe_error_and_exit_2(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    from muse_web_cli.cli import main
+    from muse_web_cli.config import ConfigError, load_config
+
+    config = tmp_path / ".trinity-cli" / "muse-web-cli.json"
+    config.parent.mkdir()
+    config.write_text("{}")
+    original = Path.read_bytes
+
+    def unreadable(path):
+        if path == config:
+            raise PermissionError("private path: " + str(path))
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable)
+    with pytest.raises(ConfigError) as exc:
+        load_config(config)
+    assert str(tmp_path) not in str(exc.value)
+    assert main(["status"], home=tmp_path) == 2
+    err = capsys.readouterr().err
+    assert "cannot read config" in err and str(tmp_path) not in err
+
+
+def test_config_path_is_directory_returns_exit_2(tmp_path, capsys):
+    from muse_web_cli.cli import main
+
+    config = tmp_path / ".trinity-cli" / "muse-web-cli.json"
+    config.mkdir(parents=True)
+    assert main(["status"], home=tmp_path) == 2
+    err = capsys.readouterr().err
+    assert "cannot read config" in err and str(tmp_path) not in err

@@ -57,9 +57,12 @@ def _shown(path: Path) -> str:
 
 
 def load_config(path: Path) -> dict:
-    if not path.exists():
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
         return {}
-    raw = path.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"cannot read config: {_shown(path)}") from exc
     # PowerShell 5.1 `>` writes UTF-16; Notepad may add a UTF-8 BOM.
     encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
     try:
