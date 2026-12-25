@@ -159,11 +159,13 @@ async (payload) => {{
     }}
     return messages;
   }};
-  const userCount = (messages) => messages.filter((item) => item.role === "user" && norm(item.text) === norm(sent)).length;
+  const matchesSent = (item) => item.role === "user" &&
+    norm(item.text.replace(/^(?:\\s*\\[file:[^\\]\\n]*\\])+\\s*/, "")) === norm(sent);
+  const userCount = (messages) => messages.filter(matchesSent).length;
   const ready = (messages) => {{
     let index = -1;
     messages.forEach((item, i) => {{
-      if (item.role === "user" && norm(item.text) === norm(sent)) index = i;
+      if (matchesSent(item)) index = i;
     }});
     if (index < 0) return false;
     const tail = messages.slice(index + 1).filter((item) => item.role === "assistant");
