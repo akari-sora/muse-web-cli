@@ -722,14 +722,15 @@ class MuseGateway:
             if kind == "status":
                 return status
             if kind == "send":
+                uncertain = isinstance(exc.__cause__, (NoiseError, OSError))
                 return send_payload(
                     backend="api",
                     state=exc.state,
                     text=text,
-                    attempted=exc.state == "timeout",
+                    attempted=uncertain or exc.state == "timeout",
                     sent=False,
-                    error=exc.error,
-                    hint=hint,
+                    error=f"{exc.error}，訊息可能已送出。" if uncertain else exc.error,
+                    hint="沒有再送一次" if uncertain else hint,
                 )
             from muse_web_cli.model import empty_like
 

@@ -534,3 +534,28 @@ def test_unreadable_selection_allows_only_explicit_chat(tmp_path):
         result = backend.chats(action="switch", session=target)
         assert result["state"] == "ui_changed" and result["hint"]
         assert str(tmp_path) not in json.dumps(result)
+
+
+def test_gateway_disconnect_after_post_is_an_attempt_without_retry(tmp_path):
+    from muse_web_cli.backends.noise import NoiseError
+
+    for failure in (ConnectionResetError(), NoiseError("socket closed")):
+        script = Script(_table(), fail={"/chat/stream": failure})
+        out = _backend(tmp_path, script).send("hi", wait=True, timeout=1)
+        assert out["state"] != "ok"
+        assert out["attempted"] and not out["sent"]
+        assert "可能" in out["error"] and "沒有再送一次" in out["hint"]
+        assert [call[2] for call in script.calls] == ["/chat/history", "/chat/stream"]
+
+
+def test_attachment_wait_losing_credential_keeps_sent_status(tmp_path):
+    from time import monotonic
+
+    script = Script(_table())
+    backend = _backend(tmp_path, script)
+    backend.credential.unlink()
+    first = {"state": "ok", "sent": True, "attempted": True, "text": "hi", "warning": "return failed"}
+    result = backend.wait_reply("hi", first=first, prior=[], session=None, timeout=1, started=monotonic())
+    assert result["state"] != "ok" and result["error"]
+    assert result["sent"] and result["attempted"] and result["warning"] == "return failed"
+    assert not script.calls

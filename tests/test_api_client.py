@@ -295,3 +295,17 @@ def test_rest_never_sends_or_reads_a_different_chat_when_given_a_session(tmp_pat
     assert calls == []
     assert read["state"] == sent["state"] == "ui_changed"
     assert not sent["attempted"] and "--session" in sent["error"]
+
+
+def test_rest_dropped_response_does_not_claim_no_attempt(tmp_path):
+    calls = []
+
+    def transport(method, url, headers, body, timeout):
+        calls.append(method)
+        raise ConnectionResetError()
+
+    backend = _backend(tmp_path, {"send": {"method": "POST", "path": "/send"}}, transport)
+    out = backend.send("hi", wait=False, timeout=1)
+    assert calls == ["POST"]
+    assert out["attempted"] and not out["sent"]
+    assert "may have been sent" in out["error"] and out["hint"] == "nothing was sent again"

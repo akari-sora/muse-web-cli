@@ -323,6 +323,10 @@ class ApiBackend:
                 shaped["sent"] = False
             return shaped
         except TransportError as exc:
+            if kind == "send":
+                return send_payload(backend="api", state="ui_changed", text=text, attempted=True,
+                                    error=f"{exc.error}; the message may have been sent",
+                                    hint="nothing was sent again")
             return self._fail(kind, "ui_changed", exc.error, None, text)
         if status >= 400:
             shaped = self._http_error(kind, status, text)
@@ -434,7 +438,7 @@ class ApiBackend:
         if gateway is None:
             return {**first, "state": "timeout", "error": "this credential cannot read replies", "hint": "nothing was sent again"}
         if isinstance(gateway, dict):
-            return gateway
+            return {**first, "state": gateway["state"], "error": gateway["error"], "hint": gateway["hint"]}
         return gateway.wait_reply(text, first=first, prior=prior, session=session, timeout=timeout, started=started)
 
     def send(self, text: str, *, wait: bool, timeout: float, session: str | None = None) -> dict:
