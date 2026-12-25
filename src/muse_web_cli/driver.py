@@ -154,10 +154,10 @@ class CdpPage:
                 "composer",
             )
         except PageChanged:
-            self._clear_own_draft(text)
+            self.clear_own_draft(text)
             raise
 
-    def _clear_own_draft(self, text: str) -> None:
+    def clear_own_draft(self, text: str) -> None:
         if not self._draft_matches(text):
             return
         self.page.locator(COMPOSER).first.focus()
@@ -170,12 +170,14 @@ class CdpPage:
         if session_id is not None and not re.fullmatch(r"[0-9a-fA-F-]{8,64}", session_id):
             raise PageChanged("session")
         target = THREAD_URL.format(session_id) if session_id else MUSE_URL
-        if self.page.url.rstrip("/") != target.rstrip("/"):
+        navigating = self.page.url.rstrip("/") != target.rstrip("/")
+        if navigating:
             self.page.goto(target)
             self.page.wait_for_load_state("load")
         # The composer is server-rendered before the page is live; the chat log comes after.
         self._wait_until(lambda: self.page.locator(COMPOSER).count() > 0 and self.page.locator(LOG).count() > 0, "composer", timeout=45.0)
-        time.sleep(2.0)
+        if navigating:
+            time.sleep(2.0)
         # Muse sends an unknown or foreign thread back to the main chat, and it still has a composer.
         host, path = _host_path(self.page.url)
         if not (host == "muse.ai" or host.endswith(".muse.ai")) or path.rstrip("/") != (f"/thread/{session_id}" if session_id else ""):

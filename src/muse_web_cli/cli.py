@@ -511,10 +511,9 @@ def _send_files(settings: Settings, browser, args: argparse.Namespace, files: li
             return send_payload(backend="browser", state="timeout", text=args.text,
                                 error="timed out before uploading", hint="nothing was sent")
         prior = snap.get("messages") if snap.get("state") == "ok" and isinstance(snap.get("messages"), list) else None
-        if prior is None:
-            return browser.send(args.text, wait=True, timeout=remaining, attach=attach, session=session)
-        first = browser.send(args.text, wait=False, timeout=remaining, attach=attach, session=session)
-    if first.get("state") != "ok" or not first.get("sent"):
+        first = browser.send(args.text, wait=prior is None, timeout=remaining, attach=attach,
+                             session=session, deadline=started + args.timeout)
+    if prior is None or first.get("state") != "ok" or not first.get("sent"):
         return first
     return api.wait_reply(args.text, first=first, prior=prior, session=session, timeout=args.timeout, started=started)
 

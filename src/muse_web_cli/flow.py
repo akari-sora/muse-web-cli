@@ -144,7 +144,8 @@ def collect_messages(driver, limit: int) -> dict:
 SIDE_CHAT_ABSENT = frozenset({"avatar", "switcher"})
 
 
-def perform_send(driver, text: str, *, wait: bool, timeout: float, attach: list[str] | None = None, side_chat: bool = False) -> dict:
+def perform_send(driver, text: str, *, wait: bool, timeout: float, attach: list[str] | None = None,
+                 side_chat: bool = False, deadline: float | None = None) -> dict:
     """Insert the draft once (with any attachments), press Enter once, then wait. A timeout does not send again."""
     started = time.monotonic()
     snap, status = settled_snapshot(driver)
@@ -178,13 +179,30 @@ def perform_send(driver, text: str, *, wait: bool, timeout: float, attach: list[
 
     upload_started = False
     uploaded = False
+
+    def expired() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
+    def unsent_timeout() -> dict:
+        if uploaded:
+            driver.clear_attachments()
+        return send_payload(backend="browser", state="timeout", text=text,
+                            error="timed out before sending", hint="nothing was sent")
+
     try:
         driver.check_empty_composer()
         if attach:
+            if expired():
+                return unsent_timeout()
             upload_started = True
             driver.attach_files(attach)
             uploaded = True
+            if expired():
+                return unsent_timeout()
         driver.insert_text(text)
+        if expired():
+            driver.clear_own_draft(text)
+            return unsent_timeout()
     except PageChanged as exc:
         if upload_started and (uploaded or exc.missing != "composer_not_empty"):
             driver.clear_attachments()
@@ -205,6 +223,8 @@ def perform_send(driver, text: str, *, wait: bool, timeout: float, attach: list[
     except Exception as exc:  # noqa: BLE001
         return maybe_sent(f"the Enter key press failed ({type(exc).__name__})")
     try:
+        if deadline is not None:
+            timeout = max(0.001, deadline - time.monotonic())
         outcome = driver.wait_outcome(text=text, before_count=before, wait=wait, timeout=timeout)
     except Exception as exc:  # noqa: BLE001
         return maybe_sent(f"lost the page after Enter ({type(exc).__name__})")

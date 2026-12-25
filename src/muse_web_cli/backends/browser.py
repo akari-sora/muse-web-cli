@@ -73,10 +73,11 @@ class BrowserBackend:
             self.driver.check_empty_composer()
         return None
 
-    def send(self, text: str, *, wait: bool, timeout: float, attach: list[str] | None = None, session: str | None = None) -> dict:
+    def send(self, text: str, *, wait: bool, timeout: float, attach: list[str] | None = None,
+             session: str | None = None, deadline: float | None = None) -> dict:
         try:
             if not session:
-                return perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach)
+                return perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach, deadline=deadline)
             # Check before leaving the current chat, as well as before typing in the destination.
             try:
                 blocked = self._check_before_switch(text)
@@ -92,7 +93,7 @@ class BrowserBackend:
                 except PageChanged:
                     return send_payload(backend="browser", state="ui_changed", text=text,
                                         error="the Muse window did not show the main chat; nothing was sent")
-                return perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach)
+                return perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach, deadline=deadline)
             # A side chat is shown by its URL; the window goes back to the main chat afterwards.
             try:
                 try:
@@ -101,7 +102,8 @@ class BrowserBackend:
                     payload = send_payload(backend="browser", state="ui_changed", text=text,
                                            error="the Muse window did not show that side chat; nothing was sent", hint=None)
                 else:
-                    payload = perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach, side_chat=True)
+                    payload = perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach,
+                                           side_chat=True, deadline=deadline)
             finally:
                 warning = self._back_to_main()
             if warning:

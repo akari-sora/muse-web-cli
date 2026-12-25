@@ -105,6 +105,62 @@ def test_open_main_does_not_reload_the_current_draft(monkeypatch):
     CdpPage(page, None).open_thread(None)
 
 
+@pytest.mark.parametrize("delay", [None, "open", "attach", "insert"])
+def test_gateway_upload_uses_remaining_second_in_the_open_chat(tmp_path, monkeypatch, delay):
+    from muse_web_cli.driver import CdpPage
+    from tests.test_gateway import _file, _Long
+    from tests.test_send import _ThreadPage
+
+    settings = resolve_settings(home=tmp_path, environ={}, backend="api")
+    settings.paths.credential.parent.mkdir()
+    clock = [0.0]
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(cli.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    reply = [{"role": "user", "text": "hi"}, {"role": "assistant", "text": "ok"}]
+    gateway = _Long({"messages": []}, {"messages": reply})
+    api = cli.ApiBackend(_file(settings.paths.credential.parent), gateway_session=gateway)
+    monkeypatch.setattr(cli, "ApiBackend", lambda path: api)
+    page = _ThreadPage(lambda _: pytest.fail("reloaded main"))
+    page.url = "https://muse.ai/"
+
+    class Timed(AttachDriver):
+        def open_thread(self, session):
+            CdpPage(page, None).open_thread(session)
+            if delay == "open":
+                sleep(1)
+
+        def attach_files(self, paths):
+            super().attach_files(paths)
+            sleep(1 if delay == "attach" else 0.5)
+
+        def insert_text(self, text):
+            super().insert_text(text)
+            if delay == "insert":
+                sleep(1)
+
+        def clear_own_draft(self, text):
+            self.calls.append(("clear draft", text))
+
+    driver = Timed(WaitResult(False, "sent", [Message("user", "hi")]))
+    args = Namespace(text="hi", wait=True, timeout=1, session=None)
+    out = cli._send_files(settings, BrowserBackend(driver, headless=True), args, [("file", "text/plain", b"x")])
+    if delay is None:
+        assert out["reply"] == "ok" and driver.enters == 1 and gateway.history == 3
+        assert clock[0] < 1
+    else:
+        assert out["state"] == "timeout" and not out["attempted"] and driver.enters == 0
+        assert gateway.history == 1
+        if delay == "open":
+            assert driver.calls == ["snapshot"]
+        else:
+            assert "clear" in driver.calls
+            assert (("clear draft", "hi") in driver.calls) == (delay == "insert")
+
+
 @pytest.mark.parametrize("side", [False, True])
 def test_browser_with_no_session_waits_in_the_open_chat(tmp_path, monkeypatch, side):
     settings = resolve_settings(home=tmp_path, environ={}, backend="browser")
