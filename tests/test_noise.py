@@ -203,3 +203,14 @@ def test_partial_websocket_frame_survives_read_timeout():
             sock.recv()
         sock._buf += data[split:]
         assert sock.recv() == b"x" * 128 + b"end"
+
+
+def test_websocket_keepalive_between_binary_fragments():
+    from unittest.mock import Mock
+
+    sock = Socket(_Raw())
+    sock._send_control = Mock()
+    sock._buf = (_frame(2, b"ab", fin=False) + _frame(9, b"ping")
+                 + _frame(10, b"pong") + _frame(0, b"cd"))
+    assert sock.recv() == b"abcd"
+    sock._send_control.assert_called_once_with(10, b"ping")

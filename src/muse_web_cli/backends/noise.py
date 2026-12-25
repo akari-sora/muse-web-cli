@@ -511,6 +511,14 @@ class Socket:
         chunks = self._fragments
         while True:
             opcode, fin, payload = self._read_frame()
+            # Keepalives can arrive between two fragments of the same message.
+            if opcode == 0x9:
+                self._send_control(0xA, payload)
+                continue
+            if opcode == 0xA:
+                continue
+            if opcode == 0x8:
+                raise NoiseError("socket closed")
             if opcode == 0x0:
                 if not chunks:
                     raise NoiseError("unexpected continuation")
@@ -526,11 +534,6 @@ class Socket:
                     return payload
                 chunks.append(payload)
                 continue
-            if opcode == 0x9:
-                self._send_control(0xA, payload)
-                continue
-            if opcode == 0x8:
-                raise NoiseError("socket closed")
             if opcode == 0x1:
                 raise NoiseError("unexpected text frame")
             raise NoiseError("opcode")
