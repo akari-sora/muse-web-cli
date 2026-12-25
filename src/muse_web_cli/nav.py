@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 
 from muse_web_cli.errors import PageChanged
 from muse_web_cli.selectors import (
@@ -45,18 +46,36 @@ def guard_click(selector: str) -> None:
         raise SafetyError(f"refusing to click: {selector}")
 
 
+@contextmanager
+def _restore_after(action: Callable[[], None]) -> Iterator[None]:
+    """Surface a failed restore unless the operation itself already failed."""
+    try:
+        yield
+    except BaseException:
+        with suppress(Exception):
+            action()
+        raise
+    else:
+        action()
+
+
 def read_with_tab(*, panel_open: Callable[[], bool], current_tab: Callable[[], str | None], click: Callable[[str], None], read: Callable[[], dict], target: str) -> dict:
     if not panel_open():
         click(AVATAR_BUTTON)
     original = current_tab()
-    switched = bool(original and original != target)
-    if original != target:
-        click(target)
-    try:
+    if original == target:
         return read()
-    finally:
-        if switched and original:
+    switched = False
+
+    def restore_tab():
+        # A click can change the tab before its wait fails. A missing tab needs no cleanup.
+        if original and (switched or current_tab() == target):
             click(original)
+
+    with _restore_after(restore_tab):
+        click(target)
+        switched = True
+        return read()
 
 
 def read_memory_flow(
@@ -69,18 +88,20 @@ def read_memory_flow(
     if not panel_open():
         click(AVATAR_BUTTON)
     original = current_tab()
-    click(TAB_IDENTITY)
-    click(MEMORY_FILE)
-    try:
-        return read_text()
-    finally:
-        try:
-            click(EDITOR_CLOSE)
-        finally:
-            if not panel_open():
-                click(AVATAR_BUTTON)
-            if original and original != TAB_IDENTITY:
-                click(original)
+    opened = False
+
+    def restore_tab():
+        if opened and not panel_open():
+            click(AVATAR_BUTTON)
+        if original and original != TAB_IDENTITY and (opened or current_tab() == TAB_IDENTITY):
+            click(original)
+
+    with _restore_after(restore_tab):
+        click(TAB_IDENTITY)
+        click(MEMORY_FILE)
+        opened = True
+        with _restore_after(lambda: click(EDITOR_CLOSE)):
+            return read_text()
 
 
 def read_chats_flow(*, is_open: Callable[[], bool], read: Callable[[], dict]) -> dict:
