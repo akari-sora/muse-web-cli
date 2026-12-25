@@ -35,6 +35,9 @@ class FakeDriver:
         self.calls.append("groups")
         return [{"title": "待審項目", "items": []}]
 
+    def check_empty_composer(self):
+        pass
+
     def insert_text(self, text):
         self.inserts += 1
         if self.inserts > 1:
@@ -434,8 +437,6 @@ def test_attach_files_hands_the_payloads_to_the_file_input(monkeypatch):
 
     class Page:
         def locator(self, selector):
-            page = self
-
             class Locator:
                 first = None
 
@@ -453,3 +454,49 @@ def test_attach_files_hands_the_payloads_to_the_file_input(monkeypatch):
     payload = [{"name": "bundle.zip", "mimeType": "application/zip", "buffer": b"PK one"}]
     CdpPage(Page(), None).attach_files(payload)
     assert given == [payload]
+
+
+@pytest.mark.parametrize("draft, existing, upload", [
+    ("existing draft", 0, True),
+    (" ", 0, True),
+    ("", 1, False),
+    ("", 1, True),
+])
+def test_send_preserves_existing_composer_draft(draft, existing, upload):
+    from unittest.mock import Mock
+
+    from muse_web_cli.driver import CdpPage
+    from muse_web_cli.selectors import ATTACHMENT, COMPOSER
+
+    page = Mock()
+    composer, files = Mock(), Mock()
+    composer.first.input_value.return_value = draft
+    files.count.return_value = existing
+    page.locator.side_effect = {COMPOSER: composer, ATTACHMENT: files}.__getitem__
+    driver = CdpPage(page, None)
+    driver.snapshot = Mock(return_value=ok_snapshot())
+    driver.attach_files = Mock()
+    driver.insert_text = Mock()
+    driver.press_enter = Mock()
+    driver.clear_attachments = Mock()
+
+    result = perform_send(driver, "cli text", wait=False, timeout=1, attach=["cli.pdf"] if upload else None)
+    assert not result["attempted"] and not result["sent"]
+    assert "composer is not empty" in result["error"]
+    driver.attach_files.assert_not_called()
+    driver.insert_text.assert_not_called()
+    driver.press_enter.assert_not_called()
+    driver.clear_attachments.assert_not_called()
+
+
+def test_text_draft_appearing_after_upload_removes_only_cli_upload():
+    from muse_web_cli.errors import PageChanged
+
+    class DraftAppears(AttachDriver):
+        def insert_text(self, text):
+            raise PageChanged("composer_not_empty")
+
+    driver = DraftAppears()
+    result = perform_send(driver, "cli text", wait=False, timeout=1, attach=["cli.pdf"])
+    assert result["attempted"] is False and result["sent"] is False
+    assert "clear" in driver.calls and "enter" not in driver.calls

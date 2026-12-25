@@ -174,12 +174,17 @@ def perform_send(driver, text: str, *, wait: bool, timeout: float, attach: list[
             hint="nothing was sent again",
         )
 
+    upload_started = False
+    uploaded = False
     try:
+        driver.check_empty_composer()
         if attach:
+            upload_started = True
             driver.attach_files(attach)
+            uploaded = True
         driver.insert_text(text)
     except PageChanged as exc:
-        if attach and exc.missing != "composer_not_empty":
+        if upload_started and (uploaded or exc.missing != "composer_not_empty"):
             driver.clear_attachments()
         error = ("composer is not empty; nothing was sent" if exc.missing == "composer_not_empty"
                  else "the file did not attach; nothing was sent" if exc.missing == "attachment" else "Muse 頁面結構對不上")

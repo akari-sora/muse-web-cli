@@ -134,9 +134,13 @@ class CdpPage:
         value = self.page.locator(COMPOSER).first.input_value()
         return norm(value) == norm(text)
 
+    def check_empty_composer(self) -> None:
+        if self.page.locator(COMPOSER).first.input_value() or self.page.locator(ATTACHMENT).count():
+            raise PageChanged("composer_not_empty")
+
     def insert_text(self, text: str) -> None:
         self.click(COMPOSER)
-        if self.page.locator(COMPOSER).first.input_value().strip():
+        if self.page.locator(COMPOSER).first.input_value():
             raise PageChanged("composer_not_empty")
         self.page.keyboard.insert_text(text)
         try:
