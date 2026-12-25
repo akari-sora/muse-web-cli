@@ -491,6 +491,7 @@ class Socket:
     def __init__(self, raw: socket.socket) -> None:
         self._sock = raw
         self._buf = b""
+        self._fragments: list[bytes] = []
 
     def send(self, payload: bytes) -> None:
         header = bytes([0x82])
@@ -506,7 +507,8 @@ class Socket:
         self._sock.sendall(header + mask + masked)
 
     def recv(self) -> bytes:
-        chunks: list[bytes] = []
+        # A quiet stream can time out between fragments and resume on the next poll.
+        chunks = self._fragments
         while True:
             opcode, fin, payload = self._read_frame()
             if opcode == 0x0:
@@ -514,6 +516,7 @@ class Socket:
                     raise NoiseError("unexpected continuation")
                 chunks.append(payload)
                 if fin:
+                    self._fragments = []
                     return b"".join(chunks)
                 continue
             if chunks:
@@ -547,29 +550,32 @@ class Socket:
         masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
         self._sock.sendall(bytes([0x80 | opcode, 0x80 | len(payload)]) + mask + masked)
 
-    def _read_exact(self, count: int) -> bytes:
+    def _fill(self, count: int) -> None:
         while len(self._buf) < count:
             chunk = self._sock.recv(65536)
             if not chunk:
                 raise NoiseError("socket closed")
             self._buf += chunk
-        out, self._buf = self._buf[:count], self._buf[count:]
-        return out
 
     def _read_frame(self) -> tuple[int, bool, bytes]:
-        first = self._read_exact(2)
-        fin = bool(first[0] & 0x80)
-        opcode = first[0] & 0x0F
-        masked = bool(first[1] & 0x80)
-        length = first[1] & 0x7F
-        if length == 126:
-            length = struct.unpack("!H", self._read_exact(2))[0]
-        elif length == 127:
-            length = struct.unpack("!Q", self._read_exact(8))[0]
+        # Consume the header and body together so a timeout never loses the frame boundary.
+        self._fill(2)
+        fin = bool(self._buf[0] & 0x80)
+        opcode = self._buf[0] & 0x0F
+        masked = bool(self._buf[1] & 0x80)
+        length = self._buf[1] & 0x7F
+        offset = 2
+        if length >= 126:
+            offset += 2 if length == 126 else 8
+            self._fill(offset)
+            length = int.from_bytes(self._buf[2:offset], "big")
         if length > _MAX_FRAME:
             raise NoiseError("frame")
-        mask = self._read_exact(4) if masked else b""
-        payload = self._read_exact(length)
+        start = offset + (4 if masked else 0)
+        end = start + length
+        self._fill(end)
+        mask = self._buf[offset:start]
+        payload, self._buf = self._buf[start:end], self._buf[end:]
         if mask:
             payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
         return opcode, fin, payload

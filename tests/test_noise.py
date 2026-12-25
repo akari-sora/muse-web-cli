@@ -186,3 +186,20 @@ def test_binary_fragments_are_joined_and_bad_frames_fail():
         pass
     else:
         raise AssertionError("frame")
+
+
+def test_partial_websocket_frame_survives_read_timeout():
+    import pytest
+
+    class Pausing(_Raw):
+        def recv(self, count):
+            raise TimeoutError()
+
+    data = _frame(2, b"x" * 128, fin=False) + _frame(0, b"end")
+    for split in (2, 3, 7, len(data) - 2):
+        sock = Socket(Pausing())
+        sock._buf = data[:split]
+        with pytest.raises(TimeoutError):
+            sock.recv()
+        sock._buf += data[split:]
+        assert sock.recv() == b"x" * 128 + b"end"
