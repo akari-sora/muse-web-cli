@@ -69,12 +69,18 @@ def read_current(credential: Path) -> str | None:
     path = _current_path(credential)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeError):
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError):
+        data = None
     session_id = data.get("session_id") if isinstance(data, dict) else None
     if isinstance(session_id, str) and session_id.strip():
         return session_id.strip()
-    return None
+    # Only a missing selection means main. Never redirect a send on a read failure.
+    raise GatewayError(
+        "ui_changed", "無法讀取先前選取的聊天室。",
+        "請用 --session 指定聊天室，或執行 muse-web-cli --backend api chats --switch main 重設。",
+    )
 
 
 def write_current(credential: Path, session_id: str) -> None:
@@ -99,6 +105,19 @@ def clear_current(credential: Path) -> None:
         _current_path(credential).unlink()
     except FileNotFoundError:
         return
+
+
+def _save_selection(credential: Path, session: str | None) -> None:
+    try:
+        if session:
+            write_current(credential, session)
+        else:
+            clear_current(credential)
+    except OSError as exc:
+        raise GatewayError(
+            "ui_changed", "無法更新本機的聊天室選擇。",
+            "請檢查 muse-current.json 的權限。若剛建立或刪除聊天室，請先用 chats 確認結果。",
+        ) from exc
 
 
 def _role(value: object) -> str | None:
@@ -454,7 +473,10 @@ class MuseGateway:
 
     def send(self, text: str, *, wait: bool, timeout: float, session: str | None = None) -> dict:
         started = time.monotonic()
-        chosen = self._pick(session)
+        try:
+            chosen = self._pick(session)
+        except GatewayError as exc:
+            return send_payload(backend="api", state=exc.state, text=text, error=exc.error, hint=exc.hint)
         prior: list = []
         if wait:
             snap = self.messages(_SNAPSHOT_WINDOW, session=chosen or "main")
@@ -551,6 +573,8 @@ class MuseGateway:
 
     def chats(self, *, action: str | None = None, session: str | None = None, title: str | None = None) -> dict:
         def run():
+            if action in {"rename", "delete"}:
+                read_current(self.credential)  # A broken selection must fail before the mutation.
             if action == "create":
                 created = self._json(DAEMON, "POST", "/api/chats/start", body={})
                 new_id = _chat_id(created)
@@ -566,7 +590,7 @@ class MuseGateway:
                     "/session/rename",
                     body={"session_id": new_id, "title": title or "新聊天"},
                 )
-                write_current(self.credential, new_id)
+                _save_selection(self.credential, new_id)
             elif action == "rename":
                 _listed(self._json(DAEMON, "GET", "/api/session/list"), session, action="rename")
                 self._json(
@@ -584,7 +608,7 @@ class MuseGateway:
                     body={"method": "/api/session/delete", "session_id": session},
                 )
                 if read_current(self.credential) == session:
-                    clear_current(self.credential)
+                    _save_selection(self.credential, None)
             data = self._json(DAEMON, "GET", "/api/session/list")
             if action == "switch":
                 target = None if session in {None, "", "main"} else session
@@ -595,10 +619,7 @@ class MuseGateway:
                         "找不到這個聊天室。",
                         "先執行 chats，再用列出的 id --switch。--switch main 回到主聊天。",
                     )
-                if target:
-                    write_current(self.credential, target)
-                else:
-                    clear_current(self.credential)
+                _save_selection(self.credential, target)
             current = read_current(self.credential)
             payload = chats_payload(chats_from(data, current=current), backend="api")
             if action == "create":

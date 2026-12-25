@@ -502,3 +502,35 @@ def test_delete_and_rename_take_only_listed_side_chats(tmp_path):
         assert exit_for(payload["state"]) == 3
         assert "沒有送出" in payload["hint"]
         assert not any(item[2] in {"/session/delete", "/session/rename"} for item in script.calls), (action, session)
+
+
+def test_broken_selection_never_falls_back_to_main(tmp_path):
+    script = Script(_table())
+    backend = _backend(tmp_path, script)
+    saved = tmp_path / "muse-current.json"
+    for data in (b"{", b"{}", b'{"session_id":"  "}', b"\xff"):
+        saved.write_bytes(data)
+        for wait in (False, True):
+            out = backend.send("hi", wait=wait, timeout=1)
+            assert out["state"] == "ui_changed" and not out["attempted"]
+            assert "--switch main" in out["hint"]
+        assert backend.messages(1)["state"] == "ui_changed"
+        assert script.calls == []
+    assert backend.chats(action="switch", session="main")["state"] == "ok"
+    assert backend.send("hi", wait=False, timeout=1)["sent"]
+    assert "session_id" not in json.loads(script.calls[-1][3])
+
+
+def test_unreadable_selection_allows_only_explicit_chat(tmp_path):
+    script = Script(_table())
+    backend = _backend(tmp_path, script)
+    (tmp_path / "muse-current.json").mkdir()
+    out = backend.send("hi", wait=False, timeout=1)
+    assert out["state"] == "ui_changed" and not out["attempted"]
+    assert script.calls == []
+    assert backend.send("hi", wait=False, timeout=1, session="side-1")["sent"]
+    assert json.loads(script.calls[-1][3])["session_id"] == "side-1"
+    for target in ("main", "side-1"):
+        result = backend.chats(action="switch", session=target)
+        assert result["state"] == "ui_changed" and result["hint"]
+        assert str(tmp_path) not in json.dumps(result)
