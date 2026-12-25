@@ -137,3 +137,13 @@ def test_helper_processes_are_not_the_main_chrome(tmp_path):
     helper = Proc(3, chrome_command(profile) + " --type=renderer")
     assert is_main_chrome(helper, profile) is False
     assert is_main_chrome(Proc(4, chrome_command(profile)), profile) is True
+
+
+def test_failed_launch_with_already_exited_process_returns_browser_down(tmp_path):
+    def kill(pid):
+        raise ProcessLookupError(pid)
+
+    result, _, _, found = _ensure(tmp_path, wait_ready=lambda port: False, kill_fn=kill)
+    assert result["state"] == "browser_down"
+    assert result["tracked"] is False
+    assert not found.state.exists()

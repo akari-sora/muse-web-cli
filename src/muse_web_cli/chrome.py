@@ -551,7 +551,10 @@ def ensure(
     argv = launch_argv(chrome, paths.profile, port, headless=want_headless)
     pid = spawn_fn(argv)
     if not wait_ready(port):
-        kill_fn(pid)
+        try:
+            kill_fn(pid)
+        except ProcessLookupError:
+            pass
         return _result(
             state="browser_down",
             action="started",
