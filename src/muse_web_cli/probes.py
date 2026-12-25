@@ -159,8 +159,17 @@ async (payload) => {{
     }}
     return messages;
   }};
-  const matchesSent = (item) => item.role === "user" &&
-    norm(item.text.replace(/^(?:\\s*\\[file:[^\\]\\n]*\\])+\\s*/, "")) === norm(sent);
+  const wanted = norm(sent);
+  const matchesSent = (item) => {{
+    if (item.role !== "user") return false;
+    let text = item.text;
+    while (norm(text) !== wanted) {{
+      const prefix = text.match(/^\\s*\\[file:[^\\]\\n]*\\]\\s*/);
+      if (!prefix) return false;
+      text = text.slice(prefix[0].length);
+    }}
+    return true;
+  }};
   const userCount = (messages) => messages.filter(matchesSent).length;
   const ready = (messages) => {{
     let index = -1;

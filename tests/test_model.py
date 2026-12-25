@@ -246,3 +246,11 @@ def test_an_open_editor_with_the_composer_still_there_is_left_alone():
             raise AssertionError("nothing is clicked")
 
     assert ready_snapshot(Driver()) is shown
+
+
+def test_literal_file_prefix_is_part_of_the_requested_message():
+    text = "[file:note] hello"
+    for observed in (text, "[file:text/plain a] " + text):
+        rows = [Message("user", observed), Message("assistant", "answer", has_actions=True)]
+        assert user_count(rows, text) == 1
+        assert reply_text(rows, text) == ("answer", False)
