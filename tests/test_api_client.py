@@ -1,4 +1,7 @@
 import json
+from unittest.mock import Mock
+
+import pytest
 
 from muse_web_cli.backends.api import ApiBackend
 from muse_web_cli.model import exit_for
@@ -126,7 +129,8 @@ def test_wait_polls_messages_and_does_not_resend(tmp_path):
         calls.append((method, url))
         if method == "POST":
             return 200, json.dumps({"sent": True, "attempted": True, "reply": None}).encode()
-        return 200, json.dumps({"messages": [{"role": "user", "text": "nonce-text"}, {"role": "assistant", "text": "ok"}]}).encode()
+        rows = [] if len(calls) == 1 else [{"role": "user", "text": "nonce-text"}, {"role": "assistant", "text": "ok"}]
+        return 200, json.dumps({"messages": rows}).encode()
 
     payload = _backend(
         tmp_path,
@@ -182,3 +186,97 @@ def test_server_error_text_is_scrubbed_and_cannot_claim_exit_4(tmp_path):
     blob = json.dumps(status)
     assert TOKEN not in blob
     assert jwt not in blob
+
+
+_WAIT_ENDPOINTS = {
+    "send": {"method": "POST", "path": "/send"},
+    "messages": {"method": "GET", "path": "/messages"},
+}
+
+
+def test_wait_ignores_reply_from_previous_identical_message(tmp_path):
+    calls = []
+    old = [{"role": "user", "text": "same"}, {"role": "assistant", "text": "old"}]
+
+    def transport(method, url, headers, body, timeout):
+        calls.append(method)
+        if method == "POST":
+            return 200, b'{}'
+        rows = old if calls.count("GET") < 3 else old + [{"role": "user", "text": "same"}, {"role": "assistant", "text": "new"}]
+        return 200, json.dumps({"messages": rows}).encode()
+
+    result = _backend(tmp_path, _WAIT_ENDPOINTS, transport, sleep=lambda _: None).send("same", wait=True, timeout=2)
+    assert result["reply"] == "new"
+    assert calls == ["GET", "POST", "GET", "GET"]
+
+
+@pytest.mark.parametrize("response", [(503, b""), (200, b'{"messages": null}')])
+def test_wait_snapshot_failure_prevents_send(tmp_path, response):
+    transport = Mock(return_value=response)
+    result = _backend(tmp_path, _WAIT_ENDPOINTS, transport).send("hi", wait=True, timeout=2)
+    assert result["state"] == "ui_changed"
+    assert result["attempted"] is False and result["sent"] is False
+    assert [call.args[0] for call in transport.call_args_list] == ["GET"]
+
+
+@pytest.mark.parametrize("response, state", [
+    ((401, b""), "session_expired"),
+    ((200, b'{"messages": null}'), "ui_changed"),
+])
+def test_wait_poll_failure_preserves_send_confirmation(tmp_path, response, state):
+    transport = Mock(side_effect=[(200, b'{"messages": []}'), (200, b'{"sent": true}'), response])
+    result = _backend(tmp_path, _WAIT_ENDPOINTS, transport).send("hi", wait=True, timeout=2)
+    assert result["state"] == state
+    assert result["attempted"] is True and result["sent"] is True
+    assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST", "GET"]
+
+
+@pytest.mark.parametrize("history", [False, True])
+def test_wait_returns_direct_send_reply(tmp_path, history):
+    endpoints = _WAIT_ENDPOINTS if history else {"send": _WAIT_ENDPOINTS["send"]}
+    responses = [(200, b'{"messages": []}')] if history else []
+    transport = Mock(side_effect=[*responses, (200, b'{"reply": "direct"}')])
+    result = _backend(tmp_path, endpoints, transport).send("hi", wait=True, timeout=2)
+    assert result["reply"] == "direct"
+    assert [call.args[0] for call in transport.call_args_list] == (["GET", "POST"] if history else ["POST"])
+
+
+def test_wait_without_send_endpoint_makes_no_request(tmp_path):
+    transport = Mock()
+    backend = _backend(tmp_path, {"messages": _WAIT_ENDPOINTS["messages"]}, transport)
+    assert backend.send("hi", wait=True, timeout=2)["state"] == "unsupported"
+    transport.assert_not_called()
+
+
+def test_wait_does_not_post_after_snapshot_used_the_budget(tmp_path, monkeypatch):
+    clock = [0.0]
+    calls = []
+
+    def transport(method, url, headers, body, timeout):
+        calls.append(method)
+        clock[0] += 2
+        return 200, b'{"messages": []}'
+
+    monkeypatch.setattr("muse_web_cli.backends.api.time.monotonic", lambda: clock[0])
+
+    result = _backend(tmp_path, _WAIT_ENDPOINTS, transport).send("hi", wait=True, timeout=1)
+    assert calls == ["GET"]
+    assert result["state"] == "timeout" and not result["attempted"]
+
+
+def test_wait_skips_a_streaming_rest_reply(tmp_path):
+    calls = []
+
+    def transport(method, url, headers, body, timeout):
+        calls.append(method)
+        if method == "POST":
+            return 200, b'{}'
+        if len(calls) == 1:
+            return 200, b'{"messages": []}'
+        streaming = len(calls) == 3
+        answer = {"role": "assistant", "text": "a" if streaming else "answer", "streaming": streaming}
+        return 200, json.dumps({"messages": [{"role": "user", "text": "hi"}, answer]}).encode()
+
+    result = _backend(tmp_path, _WAIT_ENDPOINTS, transport, sleep=lambda _: None).send("hi", wait=True, timeout=2)
+    assert result["reply"] == "answer"
+    assert calls == ["GET", "POST", "GET", "GET"]

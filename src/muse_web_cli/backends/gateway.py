@@ -184,6 +184,8 @@ def _public_messages(rows: list) -> list[Message]:
                 role=row["role"],
                 text=text,
                 presentation=bool(row.get("presentation")),
+                busy=row.get("busy") is True,
+                streaming=row.get("streaming") is True,
                 has_actions=True,
             )
         )

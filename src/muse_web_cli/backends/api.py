@@ -177,26 +177,6 @@ def _load_config(text: str) -> dict:
     }
 
 
-def _reply_after(payload: dict, text: str) -> str | None:
-    if isinstance(payload.get("reply"), str):
-        return payload["reply"]
-    rows = payload.get("messages")
-    if not isinstance(rows, list):
-        return None
-    seen = False
-    reply = None
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        if row.get("role") == "user" and row.get("text") == text:
-            seen = True
-            reply = None
-            continue
-        if seen and row.get("role") == "assistant" and isinstance(row.get("text"), str):
-            reply = row["text"]
-    return reply
-
-
 class ApiBackend:
     def __init__(self, credential: Path, *, transport=None, platform: str | None = None, home: Path | None = None, sleep=None, gateway_session=None):
         self.credential = credential
@@ -323,7 +303,10 @@ class ApiBackend:
             raise TransportError("response was not a JSON object")
         return status, parsed
 
-    def _run(self, kind: str, *, text: str = "", body: dict | None = None, query: dict | None = None, timeout: float | None = None) -> dict:
+    def _run(
+        self, kind: str, *, text: str = "", body: dict | None = None, query: dict | None = None,
+        timeout: float | None = None, require_messages: bool = False,
+    ) -> dict:
         blocked = self._prepare()
         if blocked is not None:
             return self._shape(kind, blocked, text)
@@ -359,6 +342,8 @@ class ApiBackend:
             error = payload["error"] if isinstance(payload["error"], str) else None
             hint = payload["hint"] if isinstance(payload["hint"], str) else None
             return self._fail(kind, state, safe_text(error) if error else "server reported an error", safe_text(hint) if hint else None, text)
+        if require_messages and not isinstance(payload.get("messages"), list):
+            return self._fail(kind, "ui_changed", "response did not contain messages", None, text)
         return self._ok(kind, payload, text)
 
     def _ok(self, kind: str, payload: dict, text: str) -> dict:
@@ -451,28 +436,42 @@ class ApiBackend:
             if isinstance(gateway, dict):
                 return gateway
             return gateway.send(text, wait=wait, timeout=timeout, session=session)
+        endpoints = (self._config or {}).get("endpoints", {})
+        if "send" not in endpoints:
+            return self._missing("send", text)
         started = time.monotonic()
-        first = self._run("send", text=text, body={"text": text, "wait": bool(wait)}, timeout=timeout)
-        if not wait or first.get("state") != "ok" or first.get("reply"):
+        deadline = started + timeout
+        remaining = timeout
+        prior = None
+        if wait and "messages" in endpoints:
+            snapshot = self._run("messages", query={"limit": 20}, timeout=timeout, require_messages=True)
+            if snapshot["state"] != "ok":
+                return self._shape("send", snapshot, text)
+            prior = snapshot["messages"]
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return self._fail("send", "timeout", "timed out before sending", "nothing was sent", text)
+        first = self._run("send", text=text, body={"text": text, "wait": bool(wait)}, timeout=remaining)
+        if prior is None or first["state"] != "ok" or not first["sent"] or first.get("reply"):
             return first
-        if "messages" not in (self._config or {}).get("endpoints", {}):
-            return first
-        while time.monotonic() - started < timeout:
-            remaining = timeout - (time.monotonic() - started)
-            polled = self._run("messages", query={"limit": 20}, timeout=max(0.1, remaining))
-            if polled.get("state") == "timeout":
-                first["state"] = "timeout"
+
+        from muse_web_cli.backends.gateway import _new_reply
+
+        gap = 0.2
+        while (remaining := deadline - time.monotonic()) > 0:
+            polled = self._run("messages", query={"limit": 50}, timeout=remaining, require_messages=True)
+            if polled["state"] != "ok":
+                first["state"] = polled["state"]
                 first["error"] = polled.get("error")
-                first["hint"] = "nothing was sent again"
+                first["hint"] = "nothing was sent again" if polled["state"] == "timeout" else polled.get("hint")
                 return first
-            if polled.get("state") != "ok":
-                return first
-            reply = _reply_after(polled, text)
+            reply = _new_reply(prior, polled["messages"], text)
             if reply:
-                first["reply"] = reply
+                first["reply"], first["presentation"] = reply
                 first["elapsed_ms"] = int((time.monotonic() - started) * 1000)
                 return first
-            self.sleep(0.05)
+            self.sleep(min(gap, max(0.0, deadline - time.monotonic())))
+            gap = min(2.0, gap * 2)
         first["state"] = "timeout"
         first["error"] = "request timed out"
         first["hint"] = "nothing was sent again"
