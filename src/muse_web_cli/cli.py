@@ -490,12 +490,20 @@ def _send_files(settings: Settings, browser, args: argparse.Namespace, files: li
     """The window uploads and sends once; with a saved credential the reply is read through the
     api backend, which reads a side chat by its session id and sees the attachment prefix."""
     session = getattr(args, "session", None)
-    api = ApiBackend(settings.paths.credential) if settings.paths.credential.exists() else None
+    if settings.backend == "api" and session is None:
+        from muse_web_cli.backends.gateway import GatewayError, read_current
+
+        try:
+            session = read_current(settings.paths.credential) or "main"
+        except GatewayError as exc:
+            return send_payload(backend="api", state=exc.state, text=args.text, error=exc.error, hint=exc.hint)
     with _uploads(files) as attach:
-        if not (args.wait and api):
+        # With no explicit browser destination, only the open window knows which chat to watch.
+        if not (args.wait and session and settings.paths.credential.exists()):
             return browser.send(args.text, wait=args.wait, timeout=args.timeout, attach=attach, session=session)
+        api = ApiBackend(settings.paths.credential)
         started = time.monotonic()
-        snap = api.messages(_API_SNAPSHOT, session=session or "main")
+        snap = api.messages(_API_SNAPSHOT, session=session)
         prior = snap.get("messages") if snap.get("state") == "ok" and isinstance(snap.get("messages"), list) else None
         if prior is None:
             return browser.send(args.text, wait=True, timeout=args.timeout, attach=attach, session=session)

@@ -60,6 +60,13 @@ class BrowserBackend:
         try:
             if not session:
                 return perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach)
+            if session == "main":
+                try:
+                    self.driver.open_thread(None)
+                except PageChanged:
+                    return send_payload(backend="browser", state="ui_changed", text=text,
+                                        error="the Muse window did not show the main chat; nothing was sent")
+                return perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach)
             # A side chat is shown by its URL; the window goes back to the main chat afterwards.
             try:
                 try:

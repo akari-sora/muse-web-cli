@@ -165,8 +165,10 @@ class CdpPage:
         PageChanged("session") when the page ends up showing another chat."""
         if session_id is not None and not re.fullmatch(r"[0-9a-fA-F-]{8,64}", session_id):
             raise PageChanged("session")
-        self.page.goto(THREAD_URL.format(session_id) if session_id else MUSE_URL)
-        self.page.wait_for_load_state("load")
+        target = THREAD_URL.format(session_id) if session_id else MUSE_URL
+        if self.page.url.rstrip("/") != target.rstrip("/"):
+            self.page.goto(target)
+            self.page.wait_for_load_state("load")
         # The composer is server-rendered before the page is live; the chat log comes after.
         self._wait_until(lambda: self.page.locator(COMPOSER).count() > 0 and self.page.locator(LOG).count() > 0, "composer", timeout=45.0)
         time.sleep(2.0)
