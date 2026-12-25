@@ -148,6 +148,8 @@ def perform_send(driver, text: str, *, wait: bool, timeout: float, attach: list[
     """Insert the draft once (with any attachments), press Enter once, then wait. A timeout does not send again."""
     started = time.monotonic()
     snap, status = settled_snapshot(driver)
+    if (snap.host == "muse.ai" or snap.host.endswith(".muse.ai")) and re.fullmatch(r"/thread/[0-9a-fA-F-]{8,64}/?", snap.path):
+        side_chat = True
     if (side_chat and status["state"] == "ui_changed" and snap.has_log and snap.has_composer
             and set(status.get("missing") or []) <= SIDE_CHAT_ABSENT):
         status = {**status, "state": "ok"}

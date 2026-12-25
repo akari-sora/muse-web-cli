@@ -13,6 +13,7 @@ from muse_web_cli.flow import (
     collect_status,
     collect_upcoming,
     perform_send,
+    settled_snapshot,
 )
 from muse_web_cli.model import browser_down, empty_like, send_payload
 from muse_web_cli.output import safe_text
@@ -56,13 +57,31 @@ class BrowserBackend:
         except BrowserDown as exc:
             return self._down(exc, "messages")
 
+    def _check_before_switch(self, text: str) -> dict | None:
+        try:
+            self.driver.check_empty_composer()
+        except PageChanged as exc:
+            if exc.missing != "composer":
+                raise
+            # A starting page or a covering editor can temporarily hide the draft.
+            snap, status = settled_snapshot(self.driver)
+            if status["state"] in {"session_expired", "region_blocked"}:
+                return send_payload(backend="browser", state=status["state"], text=text,
+                                    error=status["error"], hint=status["hint"])
+            if not snap.has_composer:
+                raise
+            self.driver.check_empty_composer()
+        return None
+
     def send(self, text: str, *, wait: bool, timeout: float, attach: list[str] | None = None, session: str | None = None) -> dict:
         try:
             if not session:
                 return perform_send(self.driver, text, wait=wait, timeout=timeout, attach=attach)
             # Check before leaving the current chat, as well as before typing in the destination.
             try:
-                self.driver.check_empty_composer()
+                blocked = self._check_before_switch(text)
+                if blocked:
+                    return blocked
             except PageChanged as exc:
                 reason = "composer is not empty" if exc.missing == "composer_not_empty" else "composer is missing"
                 return send_payload(backend="browser", state="ui_changed", text=text,

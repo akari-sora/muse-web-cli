@@ -8,8 +8,11 @@ import pytest
 from muse_web_cli import cli
 from muse_web_cli.backends.browser import BrowserBackend
 from muse_web_cli.config import resolve_settings
+from muse_web_cli.errors import PageChanged
 from muse_web_cli.flow import WaitResult
 from muse_web_cli.model import Message
+from muse_web_cli.selectors import EDITOR_CLOSE
+from tests.fakes import ok_snapshot
 from tests.test_send import AttachDriver, SIDE
 
 
@@ -42,6 +45,44 @@ def test_upload_follows_the_switched_chat(tmp_path, monkeypatch, target):
     assert seen == [target, target]
 
 
+@pytest.mark.parametrize("initial", ["blank", "editor", "login", "region", "draft"])
+def test_api_attachment_waits_for_the_source_chat_before_checking_the_draft(tmp_path, monkeypatch, initial):
+    settings = resolve_settings(home=tmp_path, environ={}, backend="api")
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+    gate = {"login": "Log in or sign up", "region": "not available in your region"}.get(initial, "")
+
+    class Starting(AttachDriver):
+        ready = False
+
+        def snapshot(self):
+            if self.ready:
+                return ok_snapshot()
+            self.ready = initial in ("blank", "draft")
+            return ok_snapshot(has_log=False, has_composer=False, gate_text=gate,
+                               selectors={"editor": initial == "editor"})
+
+        def click(self, selector):
+            assert initial == "editor" and selector == EDITOR_CLOSE
+            self.ready = True
+
+        def check_empty_composer(self):
+            if not self.ready:
+                raise PageChanged("composer")
+            if initial == "draft":
+                raise PageChanged("composer_not_empty")
+
+    driver = Starting(WaitResult(False, "sent", [Message("user", "hi")]))
+    args = Namespace(text="hi", wait=False, timeout=2, session=None)
+    out = cli._send_files(settings, BrowserBackend(driver, headless=True), args, [("file", "text/plain", b"x")])
+    if initial in ("blank", "editor"):
+        assert out["sent"] and driver.enters == 1
+    else:
+        assert not out["attempted"] and driver.calls == []
+        assert out["state"] == {"login": "session_expired", "region": "region_blocked", "draft": "ui_changed"}[initial]
+        if initial == "draft":
+            assert "not empty" in out["error"]
+
+
 def test_invalid_selection_stops_before_upload(tmp_path):
     settings = resolve_settings(home=tmp_path, environ={}, backend="api")
     folder = settings.paths.credential.parent
@@ -64,16 +105,33 @@ def test_open_main_does_not_reload_the_current_draft(monkeypatch):
     CdpPage(page, None).open_thread(None)
 
 
-def test_browser_with_no_session_waits_in_the_open_chat(tmp_path, monkeypatch):
+@pytest.mark.parametrize("side", [False, True])
+def test_browser_with_no_session_waits_in_the_open_chat(tmp_path, monkeypatch, side):
     settings = resolve_settings(home=tmp_path, environ={}, backend="browser")
     settings.paths.credential.parent.mkdir()
     settings.paths.credential.touch()
     monkeypatch.setattr(cli, "ApiBackend", lambda _: pytest.fail("wrong chat"))
     driver = AttachDriver(WaitResult(False, "reply", [Message("user", "hi"), Message("assistant", "ok", has_actions=True)]))
+    if side:
+        def snapshot():
+            driver.calls.append("snapshot")
+            return ok_snapshot(path=f"/thread/{SIDE}", selectors={"log": True, "composer": True})
+
+        driver.snapshot = snapshot
     args = Namespace(text="hi", wait=True, timeout=2, session=None)
     out = cli._send_files(settings, BrowserBackend(driver, headless=True), args, [("file", "text/plain", b"x")])
     assert out["reply"] == "ok" and driver.enters == 1
     assert driver.calls[0] == "snapshot"
+    assert not any(isinstance(call, tuple) and call[0] == "open" for call in driver.calls)
+
+
+@pytest.mark.parametrize("host, path", [("muse.ai", "/"), ("other.example", f"/thread/{SIDE}")])
+def test_missing_chat_controls_are_allowed_only_on_a_side_thread(host, path):
+    driver = AttachDriver()
+    driver.snapshot = lambda: ok_snapshot(host=host, path=path, selectors={"log": True, "composer": True})
+    out = BrowserBackend(driver, headless=True).send("hi", wait=True, timeout=2, attach=["file"])
+    assert out["state"] == "ui_changed" and not out["attempted"]
+    assert driver.calls == []
 
 
 @pytest.mark.parametrize("target", [SIDE, "main"])
@@ -122,6 +180,7 @@ def test_no_composer_does_not_wait_for_input_or_leave_the_page():
     from muse_web_cli.driver import CdpPage
 
     page = Mock()
+    page.evaluate.return_value = {"hasLog": True, "present": {"log": True}}
     page.locator.return_value.count.return_value = 0
     page.locator.return_value.first.input_value.side_effect = AssertionError("would wait for a missing input")
     out = BrowserBackend(CdpPage(page, None), headless=True).send(
