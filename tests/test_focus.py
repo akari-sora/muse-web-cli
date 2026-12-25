@@ -268,3 +268,28 @@ def test_failed_headless_relaunch_is_reported_once_and_does_not_loop(monkeypatch
     monkeypatch.setattr(cli, "_ensure", lambda settings, **kw: dict(HEADLESS))
     status_of(env)
     assert env.calls.count(("stop",)) == 1
+
+
+@pytest.mark.parametrize("expected", ["region_blocked", "ui_changed"])
+def test_login_does_not_claim_an_unusable_page_is_ready(monkeypatch, tmp_path, expected):
+    env = Env(monkeypatch, tmp_path, headless_page=Page(ok_snapshot()))
+    snap = loading()
+    if expected == "region_blocked":
+        from muse_web_cli.selectors import REGION_PHRASES
+
+        snap.gate_text = REGION_PHRASES[0]
+    env.headed_page = Page(snap)
+    write_state(env.settings.paths.state, {"pid": 5, "port": 9333, "headless": False})
+    out = login(env.settings)
+    assert out["state"] == expected and out["error"]
+    assert out["action"] != "login_ready" and not out["logged_in"]
+    assert "opened_for" not in read_state(env.settings.paths.state)
+    assert env.calls == [("ensure", "login", False)]
+
+
+def test_marked_relaunch_preserves_ui_changed(monkeypatch, tmp_path):
+    env = Env(monkeypatch, tmp_path, headless_page=Page(loading()))
+    mark(env)
+    out = status_of(env)
+    assert out["state"] == "ui_changed"
+    assert "headless" in out["error"]

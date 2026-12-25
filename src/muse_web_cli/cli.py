@@ -39,7 +39,7 @@ from muse_web_cli.config import ConfigError, Settings, resolve_settings
 from muse_web_cli.driver import connect
 from muse_web_cli.errors import BrowserDown
 from muse_web_cli.flow import wait_rendered
-from muse_web_cli.model import assess, browser_down, empty_like, exit_for, send_payload
+from muse_web_cli.model import assess, browser_down, empty_like, send_payload, setup_status
 from muse_web_cli.output import emit, safe_text
 
 CAPABILITIES = ("status", "messages", "send", "pending", "upcoming", "activity", "memory", "chats")
@@ -258,9 +258,11 @@ def _lifecycle(ready: dict, *, logged_in=None, hint=None, action=None) -> dict:
 
 
 def _not_ready(ready: dict, kind: str, text: str = "") -> dict:
-    status = browser_down(ready.get("error") or "browser is not available", hint=ready.get("hint"))
-    if ready.get("state") in {"profile_busy", "session_expired", "region_blocked", "browser_down"}:
-        status["state"] = ready["state"]
+    error = ready.get("error") or "browser is not available"
+    if ready.get("state") in {"profile_busy", "session_expired", "region_blocked", "ui_changed"}:
+        status = setup_status(ready["state"], error, ready.get("hint"), backend="browser")
+    else:
+        status = browser_down(error, hint=ready.get("hint"))
     if kind == "lifecycle":
         return _lifecycle(ready)
     if kind == "status":
@@ -646,6 +648,8 @@ def _run_lifecycle(settings: Settings, args: argparse.Namespace) -> dict:
         def finish(page, ready):
             # A window that opened a moment ago may not have rendered yet (a signed-in profile looks blank).
             status = wait_rendered(page, READY_SECONDS)[1]
+            if status["state"] not in {"ok", "session_expired"}:
+                return _lifecycle({**ready, "state": status["state"], "error": status["error"], "hint": status["hint"]})
             logged_in = status["state"] == "ok"
             if not logged_in:
                 _set_marker(settings, ready, True)
