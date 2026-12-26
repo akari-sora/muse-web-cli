@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.10] - 2026-12-26
+
+- Browser sends leave existing drafts and attachments alone. An upload uses the selected chat for both the file and the reply. If Muse cannot return to the main chat, the warning also appears on stderr.
+- `send --wait` no longer mistakes an old REST reply for a new answer to repeated text. A gateway reply split across keepalives stays intact. If delivery is uncertain, check the chat before sending again.
+- REST endpoints reject explicit chat IDs they cannot use. Blank session IDs and non-finite timeouts are rejected before sending.
+
 ## [0.1.9] - 2026-11-14
 
 - The visible Chrome no longer keeps taking your keyboard focus. After `login` (and `credential`, when it had to open a window) sees you are signed in, the tool closes the visible Chrome it started and relaunches the same profile headless, waits up to 15 seconds for the page to load before deciding (a signed-in profile looks blank at first), and reports `"headless": true` (`action` is `relaunched_headless`). If the headless page then shows a login wall or bot check, the result is `session_expired` with the usual `muse-web-cli login` hint; nothing is retried. `--keep-window` (or `MUSE_WEB_KEEP_WINDOW=1`, or `"keep_window": true` in the config file; flag, then environment, then config) keeps the old behaviour. A Chrome the tool did not start is never closed. When `login` ends on the sign-in page (`login_ready`), the tool marks that window in its state file; the next command of any kind that finds the person signed in relaunches headless first (unless `--keep-window`), says so in a `warning`, then does its work. A window from `start --headed` is only warned about, never switched.

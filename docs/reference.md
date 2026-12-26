@@ -109,8 +109,9 @@ Global flags may appear before or after the command:
 | `--version` |  | print the version |
 
 - `status` — session, pending count, and whether the latest assistant message is a card. `muse-web-cli status`
-- `messages --limit N` — oldest to newest. Default 20, minimum 1, values above 100 are capped at 100. Off-screen rows are virtualized. `--session ID` works only with `--backend api`. `muse-web-cli messages --limit 20`
-- `send TEXT` — insertText and Enter, once. Put `--` before text that starts with `-`. `--wait` defaults off. `--timeout` defaults to 120 and must be > 0. A timeout never resends. `--wait` accepts only a reply that appears after the pre-send snapshot, in long chats too. `--session ID` works only with `--backend api`; the browser backend refuses it with exit 2 and sends nothing. `muse-web-cli send --wait --timeout 120 -- "text"`
+- `messages --limit N` — oldest to newest. Default 20, minimum 1, values above 100 are capped at 100. Off-screen rows are virtualized. `--session ID` requires `--backend api` and the Muse gateway. `muse-web-cli messages --limit 20`
+- `send TEXT` — insertText and Enter, once. Put `--` before text that starts with `-`. `--wait` defaults off. `--timeout` defaults to 120 and must be finite and > 0. A timeout never resends. `--wait` accepts only a reply that appears after the pre-send snapshot, in long chats too. Without attachments, `--session ID` requires `--backend api` and the Muse gateway; the browser backend refuses it with exit 2 and sends nothing. `muse-web-cli send --wait --timeout 120 -- "text"`
+- Finish or clear a draft before sending through the browser. Existing text or attachments block the send. REST routes reject an explicit `--session ID` when they cannot select a chat.
 - `send --attach FILE` (repeatable) — uploads through the Muse window and sends once; a missing or non-regular file exits 2 and sends nothing. `--attach-sha256 HEX` (repeatable, in `--attach` order): each file is read once and Muse gets exactly the hashed bytes (handed to the browser directly up to 50 MB, above that through a private temporary copy); a mismatch exits 2 and nothing is uploaded or sent. With `--session ID` it opens that side chat (`muse.ai/thread/<ID>`) and returns to the main chat afterwards; with an `--backend api` credential the reply is read through the api. If a file does not attach, no message is sent and the attached files are removed from the composer (Muse may already have stored the upload). If the page does not show that side chat (`muse.ai/thread/<ID>`), nothing is sent. If the window cannot go back to the main chat afterwards, the send is still reported as sent, with a `warning`. `muse-web-cli --backend api send --session ID --attach bundle.zip --wait -- "unzip …"`
 - `pending` — read approvals. It does not approve or reject. `muse-web-cli pending`
 - `upcoming` — read scheduled tasks. It does not click a row. Muse removed the Upcoming tab; on a page without it, `upcoming` reads only the Activity tab's scheduled group (headed like 「2項排定任務」 or "2 scheduled tasks") and leaves out the dated groups below it. With no such group, `count` is 0. When the header counts more tasks than the panel lists, `complete` is `false` and the hint points to `--backend api upcoming`; 「查看所有排定任務」 (view all scheduled tasks) is not clicked. `muse-web-cli upcoming`
@@ -138,7 +139,7 @@ Global flags may appear before or after the command:
 - `login` / `start` / `stop`: `backend` `state` `action` `port` `headless` `tracked` `logged_in` `error` `hint`
 - `selftest`: the `status` keys plus `present`
 
-Browser backend: `messages` and `send` act on the chat that is already open. If a side chat is current, that is what you read. `chats` lists them and does not switch. `--backend api`: `--session ID` picks a chat; without it, the chat saved by `chats --switch` (or `--create`) is used; `--switch main` goes back to the main chat.
+Browser backend: `messages` and `send` act on the chat that is already open. If a side chat is current, that is what you read. `chats` lists them and does not switch. `--backend api`: with the Muse gateway, `--session ID` picks a chat; without it, the chat saved by `chats --switch` (or `--create`) is used; `--switch main` goes back to the main chat.
 
 ## Exit codes
 
@@ -151,7 +152,7 @@ Browser backend: `messages` and `send` act on the chat that is already open. If 
 | 2 | `profile_busy` | One Chrome already holds the profile. Quit that window, or reuse the one already on 9333. Do not start a second |
 | 2 | `credential_permissions` | macOS/Linux: `chmod 600 ~/.trinity-cli/muse-credential`. Windows: the file must be a regular file under your home directory |
 | 3 | `ui_changed` | Run `selftest` and read `missing`. Do not click around the page |
-| 3 | `timeout` | `hint` is `nothing was sent again`. Do not send again automatically |
+| 3 | `timeout` | Check the error and the chat for delivery. Do not send again automatically |
 | 4 | `unsupported` | `--backend api` only: the credential file is missing, or it has no `vm_id` and no endpoint for that command. A state sent by a server never becomes 4. A missing token, bad JSON, or a wrong field is 2 or 3. Not an unimplemented command |
 
 ## Backends

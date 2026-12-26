@@ -109,8 +109,9 @@ muse-web-cli --json pending
 | `--version` |  | 印出版本 |
 
 - `status` — 工作階段、待核可數量、最新助理訊息是不是卡片。`muse-web-cli status`
-- `messages --limit N` — 由舊到新。預設 20，最小 1，超過 100 會截成 100。離畫面外的列是虛擬化的。`--session ID` 只在 `--backend api` 有效。`muse-web-cli messages --limit 20`
-- `send TEXT` — `insertText` 加 Enter，只送一次。文字若以 `-` 開頭，前面加 `--`。`--wait` 預設關。`--timeout` 預設 120，必須大於 0。逾時不會重送。`--wait` 只接受送出前快照之後才出現的回覆，聊天很長也一樣。`--session ID` 只在 `--backend api` 有效；瀏覽器後端給了會以結束碼 2 拒絕，不會送出。`muse-web-cli send --wait --timeout 120 -- "文字"`
+- `messages --limit N` — 由舊到新。預設 20，最小 1，超過 100 會截成 100。離畫面外的列是虛擬化的。`--session ID` 需要 `--backend api` 和 Muse gateway。`muse-web-cli messages --limit 20`
+- `send TEXT` — `insertText` 加 Enter，只送一次。文字若以 `-` 開頭，前面加 `--`。`--wait` 預設關。`--timeout` 預設 120，必須是大於 0 的有限數值。逾時不會重送。`--wait` 只接受送出前快照之後才出現的回覆，聊天很長也一樣。沒有附件時，`--session ID` 需要 `--backend api` 和 Muse gateway；瀏覽器後端給了會以結束碼 2 拒絕，不會送出。`muse-web-cli send --wait --timeout 120 -- "文字"`
+- 透過瀏覽器傳送之前，先完成或清除草稿。輸入框已有文字或附件時不會送出。無法選擇聊天室的 REST 路徑會拒絕明確指定的 `--session ID`。
 - `send --attach FILE`（可重複）— 透過 Muse 視窗上傳檔案再送出，只送一次；檔案不存在或不是一般檔案時結束碼 2，什麼都不送。`--attach-sha256 HEX`（可重複，依 `--attach` 的順序）：檔案只讀一次，Muse 拿到的就是算過雜湊的那份位元組（50 MB 內直接交給瀏覽器，更大的先寫成只有自己能讀的暫存副本）；不符就結束碼 2，什麼都不上傳、不送。加 `--session ID` 時先打開那則副聊天室（`muse.ai/thread/<ID>`），送完回主聊天室；有 `--backend api` 憑證時用 api 等回覆。檔案沒附上就不送訊息，並從輸入框移除已附上的檔案（Muse 可能已經收下上傳的檔案）。頁面沒有顯示那則副聊天室（`muse.ai/thread/<ID>`）就什麼都不送。送完回不了主聊天室時仍回報已送出，並在 `warning` 註明。`muse-web-cli --backend api send --session ID --attach bundle.zip --wait -- "解壓縮…"`
 - `pending` — 只讀核可項目，不點核可或拒絕。`muse-web-cli pending`
 - `upcoming` — 只讀排定任務，不點列。Muse 拿掉了近期分頁；頁面沒有近期分頁時，`upcoming` 只讀動態分頁裡的排定任務那一組（標題像「2項排定任務」或 "2 scheduled tasks"），不含下面按日期分的那幾組。沒有那一組時 `count` 是 0。標題寫的數量比面板列出的多時，`complete` 是 `false`，hint 指向 `--backend api upcoming`；不會點「查看所有排定任務」。`muse-web-cli upcoming`
@@ -138,7 +139,7 @@ muse-web-cli --json pending
 - `login` / `start` / `stop`：`backend` `state` `action` `port` `headless` `tracked` `logged_in` `error` `hint`
 - `selftest`：`status` 的鍵，再加上 `present`
 
-瀏覽器後端：`messages` 與 `send` 作用在**目前已經打開**的那一則。若副聊天室是目前這一則，讀到的就是副聊天室。`chats` 只列出，不切換。`--backend api`：`--session ID` 指定一則；沒給就用 `chats --switch`（或 `--create`）記下的那一則；`--switch main` 回主聊天室。
+瀏覽器後端：`messages` 與 `send` 作用在**目前已經打開**的那一則。若副聊天室是目前這一則，讀到的就是副聊天室。`chats` 只列出，不切換。`--backend api`：使用 Muse gateway 時，`--session ID` 指定一則；沒給就用 `chats --switch`（或 `--create`）記下的那一則；`--switch main` 回主聊天室。
 
 ## 結束碼
 
@@ -151,7 +152,7 @@ muse-web-cli --json pending
 | 2 | `profile_busy` | 已有一個 Chrome 佔著設定檔。關掉那個視窗，或沿用已經開在 9333 的那一個。不要開第二個 |
 | 2 | `credential_permissions` | macOS／Linux：`chmod 600 ~/.trinity-cli/muse-credential`。Windows：檔案必須在使用者主目錄裡，而且是一般檔案 |
 | 3 | `ui_changed` | 跑 `selftest`，看 `missing`。不要在頁面上亂點 |
-| 3 | `timeout` | `hint` 是 `nothing was sent again`。不要自動再送一次 |
+| 3 | `timeout` | 看錯誤訊息並核對聊天室，確認是否送出。不要自動再送一次 |
 | 4 | `unsupported` | 只在 `--backend api`：憑證檔不存在，或沒有 `vm_id` 而且這個指令沒有 endpoint。伺服器回的狀態不會變成 4。缺 token、JSON 壞掉、欄位不對是 2 或 3。不是「這個功能沒做」 |
 
 ## 後端
